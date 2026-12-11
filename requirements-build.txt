@@ -1,0 +1,3 @@
+# Сборка EXE:  pip install -r requirements-build.txt
+# Запуск:      pyinstaller SysINFO.spec   (в dist\SysINFO.exe)
+PyInstaller==6.22.3

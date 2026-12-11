@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.venv/
+venv/
+
+# PyInstaller
+build/
+dist/
+
+# Артефакты сборки OwmAgent (сборка: owm\OwmAgent.csproj, см. комментарий в csproj)
+owm/Bin/
+owm/obj/
+
+# Артефакты живых тестов (скриншоты, логи)
+shot_*.png
+verify_stderr.log
+singleton_test_*.log
+.sysinfo_test_cmd
+sysinfo_dbg.log
+
+# Настройки приложения (живут в %APPDATA%, но на всякий случай)
+settings.json
+theme.json
+layout.json
+
+# ОС / редакторы
+Thumbs.db
+desktop.ini
+.DS_Store
+.idea/
+.vscode/
+

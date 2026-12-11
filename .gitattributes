@@ -1,0 +1,19 @@
+# Единые line endings: Windows-проект (Tkinter/Win32/.NET) — CRLF для исходников.
+* text=auto
+*.cs text eol=crlf
+*.py text eol=crlf
+*.csproj text eol=crlf
+*.spec text eol=crlf
+*.ps1 text eol=crlf
+*.toml text eol=crlf
+*.txt text eol=crlf
+*.md text eol=crlf
+*.json text eol=crlf
+
+# Бинарные ресурсы — без трансформации
+*.ico binary
+*.png binary
+*.jpg binary
+*.dll binary
+*.exe binary
+*.sys binary

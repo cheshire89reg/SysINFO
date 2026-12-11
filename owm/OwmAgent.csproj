@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  OwmAgent — безголовый сборщик сенсоров OpenHardwareMonitor (см. Program.cs).
+
+  Дерево OpenHardwareMonitor (Collections/, Hardware/) вендорено в этом
+  каталоге (MPL 2.0); сборка не зависит от внешнего клона. WMI-провайдер
+  (WMI/*) в агент НЕ входит: публикация WMI требует регистрации схемы
+  конкретного билда сборки и прав администратора, поэтому агент отдаёт
+  данные JSON-файлом (по умолчанию %TEMP%\SysINFO_owm_sensors.json).
+
+  Сборка (из каталога проекта owm/; MSBuild из любого Visual Studio /
+  Build Tools — путь к MSBuild.exe подставите свой, FrameworkPathOverride
+  — на локальный набор референсов .NET Framework 4.8, напр. из
+  reference-assemblies пакета или C:\tools\net48ref):
+
+  & "<...>\MSBuild\Current\Bin\MSBuild.exe" ^
+      OwmAgent.csproj -t:Rebuild -p:Configuration=Release ^
+      -p:FrameworkPathOverride='<...>\net48ref\build\.NETFramework\v4.8'
+
+  Результат: Bin\Release\OwmAgent.exe (.NET Framework 4.8, WinExe без окна).
+  Внешние зависимости нет: System/System.Management из GAC; WinRing0.sys
+  вшит embedded-ресурсом (используется OWM-Lib, если драйвер доступен;
+  без него GPU/NVAPI работает).
+
+  lib/RAMSPDToolkit.dll — вендоренная сборка RAMSPDToolkit 1.2.2 (MPL 2.0,
+  github.com/FloK314/RAMSPDToolkit, tag ffd3f8a; net472, ссылается только на
+  BCL: mscorlib/System/System.Core/System.Management): чтение SPD5-хабов
+  (температура DDR5) по SMBus. В качестве IDriver подключён OwmRing0Driver
+  поверх Ring0 из OWM (тот же драйвер, что и у остального агента).
+-->
+<Project ToolsVersion="4.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <ProductVersion>9.0.30729</ProductVersion>
+    <SchemaVersion>2.0</SchemaVersion>
+    <ProjectGuid>{8A7B9C1D-2E3F-4A5B-8C9D-0E1F2A3B4C5D}</ProjectGuid>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>OwmAgent</RootNamespace>
+    <AssemblyName>OwmAgent</AssemblyName>
+    <!-- v4.8: требуется RAMSPDToolkit (System.Management 9.x-совместимость,
+         DefaultDllImportSearchPaths); v4.8 установлен на всех актуальных
+         Windows 8.1+/10/11. -->
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <FileAlignment>512</FileAlignment>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <OutputPath>Bin\Debug\</OutputPath>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+    <Prefer32Bit>false</Prefer32Bit>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
+    <DebugType>none</DebugType>
+    <Optimize>true</Optimize>
+    <OutputPath>Bin\Release\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+    <Prefer32Bit>false</Prefer32Bit>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- System.Management — для SMBIOS.cs и HDD\WindowsSmart.cs (GAC, из .NET);
+         также требуется RAMSPDToolkit.dll (реф-зависимость) -->
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Management" />
+    <!-- RAMSPDToolkit 1.2.2 (MPL 2.0): чтение SPD5-хабов/температуры DDR5 по
+         SMBus. Вендоренная сборка (net472), ссылается только на BCL. -->
+    <Reference Include="RAMSPDToolkit">
+      <HintPath>lib\RAMSPDToolkit.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <!-- Адаптер IDriver (RAMSPDToolkit) поверх Ring0 из OWM -->
+    <Compile Include="OwmRing0Driver.cs" />
+    <!-- Модуль температуры памяти (SPD5/SMBus), см. MemoryModule.cs -->
+    <Compile Include="MemoryModule.cs" />
+    <Compile Include="Collections\*.cs" />
+    <Compile Include="Hardware\ATI\*.cs" />
+    <Compile Include="Hardware\CPU\*.cs" />
+    <Compile Include="Hardware\HDD\*.cs" />
+    <Compile Include="Hardware\Heatmaster\*.cs" />
+    <Compile Include="Hardware\LPC\*.cs" />
+    <Compile Include="Hardware\Mainboard\*.cs" />
+    <Compile Include="Hardware\Nvidia\*.cs" />
+    <Compile Include="Hardware\RAM\*.cs" />
+    <Compile Include="Hardware\TBalancer\*.cs" />
+    <Compile Include="Hardware\*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Hardware\WinRing0.sys" />
+    <EmbeddedResource Include="Hardware\WinRing0x64.sys" />
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>
