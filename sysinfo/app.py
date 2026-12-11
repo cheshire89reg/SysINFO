@@ -1029,6 +1029,7 @@ class App(BackgroundLoops):
             if t not in by_title:
                 continue
             c = Card(self.root, x, y, cw, h, *by_title[t], hidden=stagger)
+            c._lay_pos = pos          # позиция в сетке — для _quick_layout
             self.cards.append(c)
             # бинды drag-and-drop на канве карточки
             c.cv._card = c
@@ -1305,10 +1306,15 @@ class App(BackgroundLoops):
                     self._gpu_busy = False
                     if s is not None:
                         self._gpu_last = s
-                    if self.card_gpu is None:
+                    if self.card_gpu is None or s is None:
                         return
                     try:
-                        t, u, vu, vt, pw, fn = s
+                        # gpu_status() — 8 значений (…, такт ядра, такт памяти),
+                        # а fallback-кортеж — 6; жёсткий unpack в 6 падал на 8-м
+                        # элементе, и ValueError гасил ВСЕ живые обновления GPU
+                        # (карточка «застыла» на стартовом значении)
+                        t, u, vu, vt, pw, fn = (
+                            s[0], s[1], s[2], s[3], s[4], s[5])
                         if u is not None:
                             ar = self._arr(u, self._gpu_prev_load, 0.5)
                             self._gpu_prev_load = u
@@ -1944,9 +1950,22 @@ class App(BackgroundLoops):
     def on_resize(self, e=None):
         if self._closing:
             return
+        w = self.root.winfo_width()
+        if w < 2 or w == getattr(self, "_last_w", 0):
+            return
+        # Фаза 1 (сразу): дешёвое растяжение — канвы меняют размер,
+        # контент остаётся. Drag не дёргается: destroy/recreate не идёт.
+        try:
+            self._last_w = w
+            self.header.resize(w)
+            self._quick_layout(w)
+        except Exception:
+            pass
+        # Фаза 2 (после тишины): полная пересборка — одна, не на каждый
+        # Configure. Держим один отложенный джоб.
         if getattr(self, "_resize_job", None):
             self.root.after_cancel(self._resize_job)
-        self._resize_job = self.root.after(60, self._do_resize)
+        self._resize_job = self.root.after(300, self._do_resize)
 
     def _do_resize(self):
         self._resize_job = None
@@ -1958,6 +1977,26 @@ class App(BackgroundLoops):
         self._last_w = w
         self.header.resize(w)
         self.layout_cards()
+
+    def _quick_layout(self, w):
+        """Растянуть/переместить существующие канвы под новую ширину
+        (без пересоздания): ширина столбца меняется, а карточек в ряду
+        5 — их число не меняется, значит и перенос строк здесь не нужен;
+        если в строке не хватает места, просто сдвигаем без обрыва."""
+        if not hasattr(self, "cards") or not self.cards:
+            return
+        m = px(24)
+        cw = max(px(160), (w - 6 * m) // 5)
+        gap = m
+        top = self.header.h
+        h = self._lay.get("h", px(46)) if getattr(self, "_lay", None) else px(46)
+        for c in self.cards:
+            pos = getattr(c, "_lay_pos", 0)
+            row, col = divmod(pos, 5)
+            x = m + col * (cw + gap)
+            y = top + row * (h + gap)
+            c.move(x, y, cw, h)
+        self._lay = {"m": m, "cw": cw, "gap": gap, "top": top, "h": h}
 
 
 def main():

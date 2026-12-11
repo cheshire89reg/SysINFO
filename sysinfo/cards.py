@@ -56,6 +56,7 @@ class Card:
                  bar=None, cores=False, spark=False, hidden=False):
         self.title = title
         self.tx, self.ty = x, y
+        self._lay_pos = 0   # позиция в сетке раскладки (задаёт layout_cards)
         self.cv = tk.Canvas(parent, width=w, height=h, bg=th.BG, highlightthickness=0)
         if hidden:
             # покажем позже (постепенное появление карточек)
@@ -282,6 +283,38 @@ class Card:
         """Показать канву (после place_forget при постепенном появлении)."""
         try:
             self.cv.place(x=self.tx, y=self.ty)
+        except tk.TclError:
+            pass
+
+    def reframe(self, w, h):
+        """Быстрое растяжение канвы во время drag-ресайза: рамка и
+        «стеклянная» кромка — по новому размеру, контент НЕ
+        пересоздаётся (полная пересборка — в layout_cards, когда окно
+        отпустят)."""
+        if w < 2 or h < 2:
+            return
+        try:
+            self.cv.configure(width=w, height=h)
+            self.cv.coords(self.poly,
+                           _rrect(1, 1, w - 1, h - 1, th.card_radius()))
+            if getattr(self, "topline", None) is not None:
+                self.cv.coords(self.topline, px(10), 1, w - px(10), 1)
+            # HUD-уголки (hover) остались по старой ширине — уберём,
+            # при следующем наведении нарисуются заново
+            corner = getattr(self, "_corner_items", None)
+            if corner:
+                self.cv.delete(*corner)
+                self._corner_items = None
+        except tk.TclError:
+            pass
+
+    def move(self, x, y, w, h):
+        """Сместить и растянуть канву (быстрый проход ресайза)."""
+        self.tx, self.ty = x, y
+        try:
+            if self.cv.place_info():
+                self.cv.place(x=x, y=y)
+            self.reframe(w, h)
         except tk.TclError:
             pass
 
