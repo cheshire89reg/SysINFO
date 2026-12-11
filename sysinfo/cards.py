@@ -266,10 +266,17 @@ class Card:
                                                  font=fnt(7))
             yy += px(30)
 
-        # подсветка карточки при наведении курсора
-        self.cv.tag_bind("all", "<Enter>", self._hover_on)
-        self.cv.tag_bind("all", "<Leave>", self._hover_off)
+        # подсветка карточки при наведении курсора.
+        # Бинды на САМУЮ канву (widget-level), а не на тег "all":
+        # tag_bind("all", "<Enter>") шлёт Enter/Leave на КАЖДЫЙ элемент
+        # (фон, бары, строки, спарк — десятки штук). При активации окна
+        # Tk пере-вычисляет hover по всем элементам, а перерисовка в tick
+        # меняет «горячий» элемент → шквал событий на главном потоке →
+        # 100% CPU и «Не отвечает» при переключении на окно.
+        self.cv.bind("<Enter>", self._hover_on)
+        self.cv.bind("<Leave>", self._hover_off)
         self._corner_items = None
+        self._hovered = False
 
     def reveal(self):
         """Показать канву (после place_forget при постепенном появлении)."""
@@ -286,14 +293,18 @@ class Card:
             pass
 
     def _hover_on(self, e=None):
-        if self._pulsing:
+        if self._pulsing or self._hovered:
             return
+        self._hovered = True
         self._set_border(th.ACCENT, px(2))
         # hi-tech: HUD-уголки при наведении (тег задаётся при создании)
+        w, h = self.cv.winfo_width(), self.cv.winfo_height()
+        if w < 2 or h < 2:
+            return  # канва ещё не отображена — углы появятся при следующем входе
         if self._corner_items is None:
             self._corner_items = _corners(self.cv, 3, 3,
-                                          self.cv.winfo_width() - 3,
-                                          self.cv.winfo_height() - 3,
+                                          w - 3,
+                                          h - 3,
                                           px(10), th.ACCENT, width=2,
                                           tags=("hcorner",))
             try:
@@ -302,8 +313,9 @@ class Card:
                 pass
 
     def _hover_off(self, e=None):
-        if self._pulsing:
+        if self._pulsing or not self._hovered:
             return
+        self._hovered = False
         self._set_border(th.BORDER, 1)
         if self._corner_items is not None:
             try:

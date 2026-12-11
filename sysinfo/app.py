@@ -138,22 +138,17 @@ class Header:
 
         self._logo_img = None
         self._theme_items = None
-        self._tl_items = None
         self._title_item = None
         self._theme_hover = False
         self._chip_items = []
         self._divider_items = []
 
-        # логотип — слева, 120x120 px; чуть ниже центра, чтобы в левом
-        # верхнем углу было место под macOS-«светофор»
+        # логотип — слева, 120x120 px, чуть ниже центра
         logo = self._load_logo()
         if logo:
             dy = px(9)
             self.cv.create_image(px(12), self.h // 2 + dy, anchor="w",
                                  image=logo)
-        # «светофор» (красный/жёлтый/зелёный) — рабочие кнопки закрытия /
-        # сворачивания / смены темы, во всех темах
-        self._draw_traffic_light()
 
         # название — по центру (чуть выше середины, под ним луч акцента,
         # затем чипы состояния)
@@ -221,103 +216,6 @@ class Header:
             return self._logo_img
         except Exception:
             return None
-
-    # ── macOS-«светофор» (красный/жёлтый/зелёный — рабочие кнопки) ─────
-    _TRAFFIC = (
-        ("close", "#FF5F57", "close"),    # красный — закрыть
-        ("min",   "#FEBC2E", "minimize"), # жёлтый  — свернуть в трей
-        ("theme", "#28C840", "theme"),    # зелёный — следующая тема
-    )
-
-    def _draw_traffic_light(self):
-        """Три «мак-кнопки» в левом верхнем углу шапки.
-
-        Красный — закрыть; жёлтый — свернуть в трей; зелёный — смена темы.
-        При наведении кнопка подсвечивается и на ней появляется иконка
-        (крестик / минус / «стрелка» для темы), как в macOS.
-        """
-        self._tl_items = []
-        d = px(11)          # диаметр «шара»
-        gap = px(15)        # шаг между центрами
-        x0 = px(16)         # центр первого
-        y0 = px(15)
-        self._tl_pos = []   # (cx, cy, d, color, action) для hit-test
-        for i, (name, color, action) in enumerate(self._TRAFFIC):
-            cx = x0 + i * gap
-            circ = self.cv.create_oval(cx - d // 2, y0 - d // 2,
-                                       cx + d // 2, y0 + d // 2,
-                                       fill=color, outline="", tags=("tl",))
-            self._tl_pos.append((cx, y0, d, color, action))
-            self._tl_items.append(circ)
-        self._tl_icon = []  # canvas id иконок при наведении
-        self.cv.tag_bind("tl", "<Enter>", self._tl_enter)
-        self.cv.tag_bind("tl", "<Leave>", self._tl_leave)
-        self.cv.tag_bind("tl", "<Button-1>", self._tl_click)
-
-    def _tl_hit(self, x, y):
-        """Какой «шар» под курсором: индекс в _tl_pos или None."""
-        for i, (cx, cy, d, _c, _a) in enumerate(self._tl_pos):
-            r = d // 2 + 2   # чуть щедрая зона
-            if (x - cx) ** 2 + (y - cy) ** 2 <= r * r:
-                return i
-        return None
-
-    def _tl_enter(self, e):
-        self._tl_show_icon(self._tl_hit(e.x, e.y))
-
-    def _tl_leave(self, e):
-        self._tl_show_icon(None)
-
-    def _tl_click(self, e):
-        i = self._tl_hit(e.x, e.y)
-        if i is None:
-            return
-        action = self._tl_pos[i][4]
-        try:
-            if action == "close":
-                self.app.close()
-            elif action == "minimize":
-                self.app.minimize()
-            elif action == "theme":
-                self.app.toggle_theme()
-        except Exception:
-            pass
-
-    def _tl_show_icon(self, idx):
-        """Показать иконку на наведённом шаре (или убрать все)."""
-        cv = self.cv
-        for item in list(self._tl_icon):
-            try:
-                cv.delete(item)
-            except tk.TclError:
-                pass
-        self._tl_icon = []
-        if idx is None:
-            return
-        name, _color, _action = self._TRAFFIC[idx]
-        cx, cy, d, _c, _a = self._tl_pos[idx]
-        r = max(px(3), d // 4)
-        try:
-            if name == "close":        # крестик
-                self._tl_icon.append(
-                    cv.create_line(cx - r, cy - r, cx + r, cy + r,
-                                   fill="#7A1400", width=max(1, px(1))))
-                self._tl_icon.append(
-                    cv.create_line(cx - r, cy + r, cx + r, cy - r,
-                                   fill="#7A1400", width=max(1, px(1))))
-            elif name == "min":        # минус
-                self._tl_icon.append(
-                    cv.create_line(cx - r, cy, cx + r, cy,
-                                   fill="#7A5B00", width=max(1, px(1))))
-            else:                      # «перестрелка» (смена темы)
-                self._tl_icon.append(
-                    cv.create_line(cx - r, cy + r, cx + r, cy - r,
-                                   fill="#0E5A22", width=max(1, px(1))))
-                self._tl_icon.append(
-                    cv.create_line(cx + r, cy - r, cx - r, cy + r,
-                                   fill="#0E5A22", width=max(1, px(1))))
-        except tk.TclError:
-            pass
 
     def _draw_theme_toggle(self, w=None):
         """Кнопка темы справа в шапке; перерисовывается при resize.
@@ -645,13 +543,6 @@ class App(BackgroundLoops):
         self._report_win = None
         self._overlay = None   # плавающая сводка (поверх всех окон)
 
-        # Тестовый хук (verify_theme.py): включается только при env SYSINFO_TEST=1.
-        # Приложение опрашивает файл .sysinfo_test_cmd в cwd; команда "toggle"
-        # переключает тему. Не зависит от z-order/фокуса/окклюзии — на живом
-        # рабочем столе физические клики по кнопке ненадёжны.
-        if os.environ.get("SYSINFO_TEST") == "1":
-            self._test_cmd_file = os.path.join(os.getcwd(), ".sysinfo_test_cmd")
-            self._test_poll()
 
         # очередь команд из фоновых потоков (колбэки трея, воркер старта):
         # Tk не тред-безопасен, root.after() из чужого потока — риск краша
@@ -941,29 +832,6 @@ class App(BackgroundLoops):
         storage.save_theme(new)
         self._rebuild()
 
-    def _test_poll(self):
-        """Тестовый хук (SYSINFO_TEST=1): исполнить команду из файла и ждать дальше.
-
-        Команды: "toggle" — сменить тему. Файл читается и удаляется; при
-        ошибке хук не роняет приложение и продолжает опрос.
-        """
-        try:
-            self.root.after(100, self._test_poll)
-        except Exception:
-            return
-        try:
-            if os.path.exists(self._test_cmd_file):
-                with open(self._test_cmd_file, encoding="utf-8") as f:
-                    cmd = f.read().strip()
-                try:
-                    os.remove(self._test_cmd_file)
-                except OSError:
-                    pass
-                if cmd == "toggle":
-                    self.toggle_theme()
-        except Exception:
-            pass
-
     # ── данные карточек ──
     def _rows_data(self):
         i = self.info
@@ -1246,14 +1114,12 @@ class App(BackgroundLoops):
 
     # ── drag ──
     def _drag_start(self, e):
-        # клик по кнопке темы или по «светофору» не должен запускать
-        # перетаскивание
+        # клик по кнопке темы не должен запускать перетаскивание
         hdr = self.header
         guarded = []
-        for attr in ("_theme_items", "_tl_items"):
-            items = getattr(hdr, attr, None)
-            if items:
-                guarded.extend(items)
+        items = getattr(hdr, "_theme_items", None)
+        if items:
+            guarded.extend(items)
         if guarded:
             try:
                 hit = set(hdr.cv.find_overlapping(e.x, e.y, e.x, e.y))
@@ -1849,8 +1715,6 @@ class App(BackgroundLoops):
         """Окно свёрнуто в панель задач — скрываем его и ставим иконку в трей."""
         if self._closing:
             return
-        if os.environ.get("SYSINFO_TEST") == "1":
-            return   # в режиме теста не уходим в трей (тесту нужен живой процесс)
         try:
             if self.root.state() != "iconic":
                 return
@@ -2014,20 +1878,6 @@ class App(BackgroundLoops):
 
     def _tray_hide(self, icon, item):
         self._post(lambda: self.root.iconify())
-
-    # ── «светофор» в шапке (macOS-кнопки) ─────────────────────────────
-    def close(self):
-        """Красная мак-кнопка — полное закрытие."""
-        self.on_close()
-
-    def minimize(self):
-        """Жёлтая мак-кнопка — свернуть (уходит в трей через _on_unmap)."""
-        if self._closing:
-            return
-        try:
-            self.root.iconify()
-        except tk.TclError:
-            pass
 
     def _tray_summary(self, icon, item):
         self._post(self._open_report)

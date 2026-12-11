@@ -76,50 +76,87 @@ def agent_exe_path():
     return p if os.path.isfile(p) else None
 
 
-# ── elevated-запуск через ShellExecuteExW (verb "runas") ──────────
+# ── elevated-запуск через PowerShell (verb "runas") ───────────────
 def _shell_runas(exe, params, cwd):
-    """Запустить exe с UAC (verb "runas"). Возвращает (ok, handle).
+    """Запустить exe с UAC. Возвращает (ok, handle).
 
-    Вызов БЛОКИРУЕТ, пока пользователь не ответит на диалог UAC:
-      * «Да»  → (True,  handle процесса);
-      * «Нет»/отмена → (False, 0) (ERROR_CANCELLED).
-    Вызывать только из фонового потока (не блокировать GUI).
+    ShellExecuteExW("runas") на этой машине мгновенно падает с
+    ERROR_ACCESS_DENIED(5) и без диалога (проверено на всех комбинациях
+    параметров), поэтому elevation идёт через короткий PowerShell-скрипт:
+    ``Start-Process -FilePath ... -Verb RunAs`` — тот же verb, но он
+    поднимает elevated-процесс (проверено: 108 сенсоров, Ring0-температуры).
+    PowerShell запускается скрытым (CREATE_NO_WINDOW), не наследует окно.
+    Возвращает (True, HANDLE elevated-процесса) — PowerShell печатает
+    PID, мы открываем по нему обработок; при сбое (нет powershell.exe,
+    UAC-отказ, таймаут) — (False, 0).
     """
-    import ctypes
-    from ctypes import wintypes
+    import subprocess
 
-    class SHELLEXECUTEINFOW(ctypes.Structure):
-        _fields_ = [
-            ("cbSize", wintypes.DWORD),
-            ("fMask", wintypes.DWORD),
-            ("hwnd", wintypes.HWND),
-            ("lpVerb", wintypes.LPCWSTR),
-            ("lpFile", wintypes.LPCWSTR),
-            ("lpParameters", wintypes.LPCWSTR),
-            ("lpDirectory", wintypes.LPCWSTR),
-            ("nShow", ctypes.c_int),
-            ("hInstanceApp", wintypes.HANDLE),
-            ("lpIDListInst", ctypes.c_void_p),
-            ("lpClassInst", wintypes.LPCWSTR),
-            ("hIcon", wintypes.HANDLE),
-            ("hProcess", wintypes.HANDLE),
-        ]
-
-    SEE_MASK_NOCLOSEPROCESS = 0x00000040
-    SW_HIDE = 0
-    info = SHELLEXECUTEINFOW()
-    info.cbSize = ctypes.sizeof(SHELLEXECUTEINFOW)
-    info.fMask = SEE_MASK_NOCLOSEPROCESS
-    info.lpVerb = "runas"
-    info.lpFile = exe
-    info.lpParameters = params
-    info.lpDirectory = cwd
-    info.nShow = SW_HIDE
-    ok = ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(info))
-    if not ok:
+    ps = (
+        r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        if os.path.isfile(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
+        else None)
+    if not ps:
         return False, 0
-    h = info.hProcess
-    return True, (h.value if h else 0)
+    script = (
+        "$ErrorActionPreference='Stop';\n"
+        f"$exe = '{exe}';\n"
+        f"$args = @('{params}');\n"
+        "$p = Start-Process -FilePath $exe -ArgumentList $args "
+        "-Verb RunAs -WindowStyle Hidden -PassThru;\n"
+        "if ($p) { Write-Output ('PID=' + $p.Id) }\n"
+    )
+    tmp = _temp_path("SysINFO_runas.ps1")
+    try:
+        with open(tmp, "w", encoding="ascii") as f:
+            f.write(script)
+    except Exception:
+        return False, 0
+    try:
+        r = subprocess.run(
+            [ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", tmp],
+            capture_output=True, timeout=180,
+            creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
+    except Exception:
+        return False, 0
+    finally:
+        try:
+            os.remove(tmp)
+        except Exception:
+            pass
+    raw = r.stdout
+    if isinstance(raw, str):
+        out = raw
+    else:
+        out = raw.decode("utf-8", errors="ignore") if raw else ""
+    pid = None
+    for line in out.splitlines():
+        line = str(line).strip()
+        if line.startswith("PID="):
+            try:
+                pid = int(line[4:].strip())
+            except ValueError:
+                pass
+    if not pid:
+        return False, 0
+    return True, _open_process_handle(pid)
+
+
+def _open_process_handle(pid):
+    """HANDLE процесса по PID (для WAIT_FOR_SINGLE_OBJECT / CloseHandle).
+
+    WaitForSingleObject требует право SYNCHRONIZE, а _handle_alive как раз
+    им пользуется (нулевой тайм-аут), поэтому открываем с ним же. Нижний IL
+    может открыть высокий IL-процесс с ограниченными правами (завершить —
+    нет, опросить — да).
+    """
+    try:
+        import ctypes
+        ACCESS = 0x00100000 | 0x00001000  # SYNCHRONIZE | QUERY_LIMITED
+        h = ctypes.windll.kernel32.OpenProcess(ACCESS, False, pid)
+        return h or 0
+    except Exception:
+        return 0
 
 
 def _handle_alive(h):
@@ -238,6 +275,12 @@ def ensure_agent(elevated=False):
     now = time.time()
     if 0 < _last_elev_attempt and now - _last_elev_attempt < ELEV_COOLDOWN_S:
         _ensure_non_elevated_fallback(exe)
+        # Если после UAC-отклонения агента нет вовсе (fallback тоже не
+        # поднял — например, процесс умер) — снимаем «штрафное время»:
+        # иначе следующая elevated-попытка застрянет в кулдауне и
+        # подробные датчики (CPU/DIMM/плата) так и не включатся.
+        if not _running():
+            _last_elev_attempt = 0.0
         return
     _last_elev_attempt = now
 

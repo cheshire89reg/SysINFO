@@ -80,8 +80,6 @@ def main():
     print(f"[{'OK' if th.card_toplight() else 'FAIL'}] toplit={th.card_toplight()}",
           flush=True)
     hdr = app.header
-    print(f"[{'OK' if getattr(hdr, '_tl_items', None) else 'FAIL'}] traffic-light items",
-          flush=True)
     print(f"[{'OK' if getattr(hdr, '_shimmer_job', None) is not None else 'FAIL'}] shimmer running",
           flush=True)
 
@@ -110,17 +108,15 @@ def main():
           flush=True)
     shot_of(app, root, "shot_tahoe_dark.png")
 
-    # контроль: тёмная тема — старые формы, но светофор теперь тоже есть
+    # контроль: тёмная тема — старые формы (без стекла)
     th.apply_theme("dark", "blue")
     app.accent = "blue"
     app._rebuild()
     pump(root, 1500)
     dr_ok = (th.THEME == "dark" and th.card_radius() < 16
-             and th.card_toplight() is None
-             and getattr(app.header, "_tl_items", None) is not None)
+             and th.card_toplight() is None)
     print(f"[{'OK' if dr_ok else 'FAIL'}] dark fallback "
-          f"(radius={th.card_radius()}, toplit={th.card_toplight()}, "
-          f"traffic={'yes' if getattr(app.header, '_tl_items', None) else 'no'})", flush=True)
+          f"(radius={th.card_radius()}, toplit={th.card_toplight()})", flush=True)
     shot_of(app, root, "shot_tahoe_check_dark.png")
 
     # вернуть исходную тему

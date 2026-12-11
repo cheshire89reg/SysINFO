@@ -32,7 +32,6 @@ _PALETTES = {
         "ACCENT":    "#4CC2FF",   # акцент Windows 11 (dark)
         "BAR_BG":    "#3A3A3D",   # фон полосы прогресса
         "BTN_HOVER": "#3A3A3D",
-        "CLOSE_BG":  "#C42B1C",   # красная кнопка закрытия
         "DIVIDER":   "#323235",
         "TEMP_OK":   "#46D06B",   # температура <75 °C / нагрузка <60 %
         "TEMP_WARN": "#E5B93C",   # 75–85 °C / 60–85 %
@@ -47,7 +46,6 @@ _PALETTES = {
         "ACCENT":    "#0067C0",   # акцент Windows 11 (light)
         "BAR_BG":    "#E3E3E6",   # фон полосы прогресса
         "BTN_HOVER": "#E8E8EA",
-        "CLOSE_BG":  "#C42B1C",   # красная кнопка закрытия
         "DIVIDER":   "#E0E0E3",
         "TEMP_OK":   "#1E8E3E",
         "TEMP_WARN": "#B07D0A",
@@ -62,7 +60,6 @@ _PALETTES = {
         "ACCENT":    "#4CC2FF",   # заменяется set_accent()
         "BAR_BG":    "#232326",
         "BTN_HOVER": "#2A2A2E",
-        "CLOSE_BG":  "#C42B1C",
         "DIVIDER":   "#202024",
         "TEMP_OK":   "#46D06B",
         "TEMP_WARN": "#E5B93C",
@@ -79,7 +76,6 @@ _PALETTES = {
         "ACCENT":    "#22D3EE",   # неоновый циан (заменяется set_accent)
         "BAR_BG":    "#101A2C",
         "BTN_HOVER": "#152238",
-        "CLOSE_BG":  "#C42B1C",
         "DIVIDER":   "#131E31",
         "TEMP_OK":   "#34E8A0",   # неоново-зелёный
         "TEMP_WARN": "#FFC53D",
@@ -97,7 +93,6 @@ _PALETTES = {
         "ACCENT":    "#3B82F6",   # синий (заменяется set_accent)
         "BAR_BG":    "#E5E9F0",   # фон полосы прогресса
         "BTN_HOVER": "#EDF0F6",
-        "CLOSE_BG":  "#FF5F57",   # macOS красный (светофор)
         "DIVIDER":   "#DDE2EB",
         "TEMP_OK":   "#30A46C",
         "TEMP_WARN": "#D97706",
@@ -115,7 +110,6 @@ _PALETTES = {
         "ACCENT":    "#3B82F6",   # синий (заменяется set_accent)
         "BAR_BG":    "#2C3140",   # фон полосы прогресса
         "BTN_HOVER": "#2B3040",
-        "CLOSE_BG":  "#FF5F57",   # macOS красный (светофор)
         "DIVIDER":   "#2E3442",
         "TEMP_OK":   "#46D06B",
         "TEMP_WARN": "#E5B93C",
@@ -132,7 +126,6 @@ SUB       = "#A1A1A6"
 ACCENT    = "#4CC2FF"
 BAR_BG    = "#3A3A3D"
 BTN_HOVER = "#3A3A3D"
-CLOSE_BG  = "#C42B1C"
 DIVIDER   = "#323235"
 TEMP_OK   = "#46D06B"
 TEMP_WARN = "#E5B93C"
@@ -152,12 +145,12 @@ def blend(h1, h2, ratio):
 
 def apply_theme(name, accent="blue"):
     """Переключить активную тему (переписывает палитровые глобальные)."""
-    global BG, CARD, BORDER, TEXT, SUB, ACCENT, BAR_BG, BTN_HOVER, CLOSE_BG, DIVIDER
+    global BG, CARD, BORDER, TEXT, SUB, ACCENT, BAR_BG, BTN_HOVER, DIVIDER
     global TEMP_OK, TEMP_WARN, TEMP_HOT, THEME
     p = _PALETTES.get(name, _PALETTES["dark"])
     BG = p["BG"]; CARD = p["CARD"]; BORDER = p["BORDER"]; TEXT = p["TEXT"]
     SUB = p["SUB"]; ACCENT = p["ACCENT"]; BAR_BG = p["BAR_BG"]
-    BTN_HOVER = p["BTN_HOVER"]; CLOSE_BG = p["CLOSE_BG"]; DIVIDER = p["DIVIDER"]
+    BTN_HOVER = p["BTN_HOVER"]; DIVIDER = p["DIVIDER"]
     TEMP_OK = p["TEMP_OK"]; TEMP_WARN = p["TEMP_WARN"]; TEMP_HOT = p["TEMP_HOT"]
     THEME = name
     set_accent(accent)

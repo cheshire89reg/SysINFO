@@ -10,7 +10,7 @@ import os
 import winreg
 
 DEFAULTS = {"theme": "dark", "accent": "blue", "compact": False,
-            "order": None, "refresh_ms": 2000, "detailed_sensors": False,
+            "order": None, "refresh_ms": 2000, "detailed_sensors": True,
             "alerts": True,
             # Пороги пороговых оповещений (настраиваются в окне настроек):
             # CPU/GPU — °C, вентилятор — об/мин (ниже этого считается
@@ -111,7 +111,7 @@ def load_settings():
     except Exception:
         refresh_ms = 2000
     refresh_ms = max(1000, min(10000, refresh_ms))
-    detailed_sensors = bool(d.get("detailed_sensors", False))
+    detailed_sensors = bool(d.get("detailed_sensors", True))
     alerts = bool(d.get("alerts", True))
     def _num(key, lo, hi):
         try:
