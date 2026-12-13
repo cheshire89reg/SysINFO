@@ -676,6 +676,25 @@ def cpu_temp_c():
     """Температура CPU, °C (0, если источник недоступен). Ограничено тайм-аутом."""
     return _with_timeout(_cpu_temp_impl, 8.0, 0) or 0
 
+def cpu_power_w():
+    """Потребляемая мощность CPU (пакет), Вт; 0, если данных нет.
+
+    Источник — снимок встроенного агента OwmAgent (AMD: SMU, Intel: RAPL):
+    локальный JSON, миллисекунды. Без агента (или без Power-датчика в
+    снимке, например Intel без RAPL) возвращается 0 — карточка покажет «—».
+    """
+    try:
+        rows = agent.read_sensors()
+    except Exception:
+        return 0
+    best = 0.0
+    for _hw, hwtype, nm, stype, v in rows:
+        if stype != "Power" or hwtype != "CPU" or v <= 0:
+            continue
+        if "package" in nm.lower():
+            best = max(best, v)
+    return best
+
 def _ram_temp_impl():
     # Встроенный агент (elevated/SPD5): реальные температуры DIMM
     # («Memory Temperature #N»); макс. по всем планкам.
@@ -1307,6 +1326,9 @@ def report_text(info, live=None):
         lines.append("  Нагрузка: " + f"{L['cpu']:.0f} %")
     lines.append("  Частота: " + fmt_freq(i.get("cpu_freq", 0)))
     lines.append("  Температура: " + fmt_temp(i.get("cpu_temp", 0)))
+    cp = i.get("cpu_power") or L.get("cpu_power")
+    if cp:
+        lines.append("  Мощность: " + f"{cp:.0f} Вт")
     ct = L.get("cpu_core_temps") or i.get("cpu_core_temps")
     if ct:
         lines.append("  Ядра: " + ", ".join(f"J{n}: {t:.0f} °C" for n, t in ct))

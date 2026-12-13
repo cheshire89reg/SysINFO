@@ -13,7 +13,7 @@ import threading
 from sysinfo import agent
 from sysinfo import theme as th
 from sysinfo.sensors import (fmt_temp, cpu_temp_c, ram_temp_c,
-                             cpu_core_temps, fan_list,
+                             cpu_core_temps, cpu_power_w, fan_list,
                              board_voltages, board_temps, dram_speed_mts,
                              dram_details_by_slot, fan_pwm)
 
@@ -80,15 +80,19 @@ class BackgroundLoops:
                 t = cpu_temp_c() or 0
                 r = ram_temp_c() or 0
                 ct = cpu_core_temps()
+                pw = cpu_power_w() or 0
             except Exception:
                 continue
-            if (t, r) == last:
+            # pw в dedup: мощность живая (агент пишет каждые 2 с) и должна
+            # обновляться, даже если температуры стоят
+            if (t, r, pw) == last:
                 continue
-            last = (t, r)
-            self._post(lambda t=t, r=r, ct=ct: self._apply_temps(t, r, ct))
+            last = (t, r, pw)
+            self._post(lambda t=t, r=r, ct=ct, pw=pw:
+                       self._apply_temps(t, r, ct, pw))
 
-    def _apply_temps(self, t, r, ct=None):
-        """Наложить свежие температуры (выполняется в главном потоке)."""
+    def _apply_temps(self, t, r, ct=None, pw=None):
+        """Наложить свежие температуры и мощность CPU (главный поток)."""
         if self._closing:
             return
         if t:
@@ -102,8 +106,29 @@ class BackgroundLoops:
                                           th.temp_color(r))
                 except Exception:
                     pass
+        if pw is not None:
+            self.info["cpu_power"] = pw
+            self._update_cpu_power(pw)
         if ct is not None:
             self._apply_core_temps(ct)
+
+    def _update_cpu_power(self, pw):
+        """Мощность CPU (пакет), Вт — строка «Мощность» карточки «Процессор».
+
+        Источник — снимок встроенного агента OwmAgent (AMD SMU / Intel
+        RAPL). 0 — данных нет (агент не запущен или датчик недоступен):
+        строка остаётся «—». Полоса: 100 Вт = 100 % (как у GPU — «Мощность»).
+        """
+        if self.card_cpu is None:
+            return
+        try:
+            val = f"{pw:.0f} Вт" if pw else "—"
+            self.card_cpu.set_row(
+                "Мощность", val,
+                bar_pct=(min(100.0, pw / 100.0) if pw else None),
+                bar_color=th.load_color(min(100.0, pw / 100.0)) if pw else None)
+        except Exception:
+            pass
 
     def _apply_core_temps(self, ct):
         """Температуры по ядрам: мини-строка карточки «Процессор».

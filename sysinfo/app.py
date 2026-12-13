@@ -866,6 +866,7 @@ class App(BackgroundLoops):
                 ("Ядра", i.get("cpu_cores", "—")),
                 ("Частота", fmt_freq(i.get("cpu_freq", 0))),
                 ("Температура", fmt_temp(i.get("cpu_temp", 0)), th.temp_color(i.get("cpu_temp", 0))),
+                ("Мощность", "—"),
                 # мини-строка: температуры по ядрам (полоса = hottest core)
                 ("Ядра (температура)", "—", None, True),
             ], True, True, True),

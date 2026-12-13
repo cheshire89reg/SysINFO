@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "SystemINFO"
-version = "1.0"
+version = "1.0.2"
 description = "Мониторинг системы Windows: CPU, GPU, RAM, диски, сеть, температуры (Tkinter)"
 requires-python = ">=3.10"
 license = { text = "Proprietary" }
