@@ -25,6 +25,7 @@ from sysinfo.cards import Card, _rrect
 from sysinfo.loops import BackgroundLoops
 from sysinfo.overlay import OverlayHUD
 from sysinfo import agent
+from sysinfo import stress
 from sysinfo.sensors import (gb, fmt_temp, fmt_freq, fmt_pct, fmt_uptime,
                              fmt_rate, get_info, fast_info, tray_temp, gpu_status,
                              gpu_temp_fallback, net_speed, disk_speed,
@@ -664,6 +665,10 @@ class App(BackgroundLoops):
         bt.start()
         self._board_thread = bt
 
+        # стресс-нагрузка: лёгкий after()-цикл — таймер «Стресс» на карточках
+        # живёт даже при редком главном тике (настройки: интервал обновления)
+        self.root.after(500, self._stress_loop)
+
         # краткая сводка: автопоказ, если включена в настройках (с задержкой
         # — чтобы первый тик уже дал живые данные)
         if storage.load_overlay():
@@ -867,6 +872,7 @@ class App(BackgroundLoops):
                 ("Частота", fmt_freq(i.get("cpu_freq", 0))),
                 ("Температура", fmt_temp(i.get("cpu_temp", 0)), th.temp_color(i.get("cpu_temp", 0))),
                 ("Мощность", "—"),
+                ("Стресс", "—"),
                 # мини-строка: температуры по ядрам (полоса = hottest core)
                 ("Ядра (температура)", "—", None, True),
             ], True, True, True),
@@ -879,6 +885,7 @@ class App(BackgroundLoops):
                 ("Вентилятор", f"{gfn:.0f} %" if gfn else "—"),
                 ("Занято памяти",
                  (f"{gb(gvu * 1024**2)} из {gb(gvt * 1024**2)}" if gvu else "—")),
+                ("Стресс", "—"),
             ], True, False, True),
             ("Память", icon_ram, [
                 ("Всего", gb(i.get("ram_total", 0))),
@@ -1037,6 +1044,9 @@ class App(BackgroundLoops):
             c.cv.bind("<Button-1>", self._card_drag_start, add="+")
             c.cv.bind("<B1-Motion>", self._card_drag_move, add="+")
             c.cv.bind("<ButtonRelease-1>", self._card_drag_end, add="+")
+            # клик по строке «Стресс» (CPU/GPU) — старт/стоп нагрузки;
+            # после drag-end: при перетаскивании пересборка уже прошла
+            c.cv.bind("<ButtonRelease-1>", self._card_stress_click, add="+")
             # ссылки на живые карточки — по заголовку, а не по позиции
             if c.title == "Процессор":
                 self.card_cpu = c
@@ -1202,6 +1212,90 @@ class App(BackgroundLoops):
             pass
         try:
             self.layout_cards()
+        except Exception:
+            pass
+
+    # ── стресс-нагрузка (кнопки «Стресс» в карточках CPU/GPU) ─────────
+    def _stress_loop(self):
+        """Лёгкий after()-цикл (0.5 с): живой таймер стресса на карточках.
+
+        Отдельно от главного тика: интервал обновления настраивается, а
+        таймер должен тикать; сам по себе — два set_row, дёшево.
+        """
+        if self._closing:
+            return
+        self._paint_stress()
+        self.root.after(500, self._stress_loop)
+
+    @staticmethod
+    def _stress_txt(sec):
+        m, s = divmod(int(sec), 60)
+        h, m = divmod(m, 60)
+        return f"{h:d}:{m:02d}:{s:02d}" if h else f"{m:d}:{s:02d}"
+
+    def _paint_stress(self):
+        """Строки «Стресс»: «выкл» / таймер + цвет, клик — старт/стоп."""
+        try:
+            if self.card_cpu is not None:
+                if stress.cpu_active():
+                    self.card_cpu.set_row(
+                        "Стресс", self._stress_txt(stress.cpu_uptime()),
+                        th.TEMP_HOT, flash=False)
+                else:
+                    self.card_cpu.set_row("Стресс", "выкл", th.SUB,
+                                          flash=False)
+            if self.card_gpu is not None:
+                if stress.gpu_active():
+                    self.card_gpu.set_row(
+                        "Стресс", self._stress_txt(stress.gpu_uptime()),
+                        th.TEMP_HOT, flash=False)
+                else:
+                    self.card_gpu.set_row("Стресс", "выкл", th.SUB,
+                                          flash=False)
+        except Exception:
+            pass
+
+    def _stress_toggle(self, kind):
+        """Клик по строке «Стресс»: старт/стоп нагрузки (CPU или GPU).
+
+        GPUStress.exe стартует в фоне (создание D3D-устройства ~0.5 с) —
+        не блокируем GUI; состояние отразится через _stress_loop.
+        """
+        def _work():
+            try:
+                if kind == "cpu":
+                    if stress.cpu_active():
+                        stress.cpu_stop()
+                    else:
+                        stress.cpu_start()
+                else:
+                    if stress.gpu_active():
+                        stress.gpu_stop()
+                    else:
+                        stress.gpu_start()
+            except Exception:
+                pass
+            self._post(self._paint_stress)
+        threading.Thread(target=_work, daemon=True,
+                         name=f"stress-{kind}").start()
+
+    def _card_stress_click(self, e):
+        """Клик (не drag) по строке «Стресс» — старт/стоп нагрузки.
+
+        Срабатывает после drag-end: при перетаскивании карточка уже
+        пересобрана (layout_cards), геометрия строк новая — клик мимо.
+        """
+        if getattr(self, "_drag_moved", False):
+            return
+        try:
+            cv = e.widget
+            c = cv._card
+            if c.title not in ("Процессор", "Видеокарта"):
+                return
+            x0, y0, x1, y1 = c.row_geom.get("Стресс", (0, 0, 0, 0))
+            if not (x0 <= e.x <= x1 and y0 <= e.y <= y1):
+                return
+            self._stress_toggle("cpu" if c.title == "Процессор" else "gpu")
         except Exception:
             pass
 
@@ -1653,6 +1747,13 @@ class App(BackgroundLoops):
         if self._closing:
             return
         self._closing = True
+        # принудительный стоп искусственной нагрузки: CPU-потоки (<1 с)
+        # и GPUStress.exe (stop-файл + TerminateProcess) — не оставлять
+        # стресс-процессы после закрытия приложения
+        try:
+            stress.stop_all()
+        except Exception:
+            pass
         self._stop_tray()
         self._destroy_overlay()
         try:
@@ -1902,6 +2003,10 @@ class App(BackgroundLoops):
         if self._closing:
             return
         self._closing = True
+        try:
+            stress.stop_all()
+        except Exception:
+            pass
         self._stop_tray()
         try:
             self.root.destroy()

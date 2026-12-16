@@ -13,7 +13,12 @@ a = Analysis(
            # RAMSPDToolkit.dll — чтение SPD5-хабов (температуры DIMM),
            # агенту нужна рядом с EXE (Private=true → выкладывается в Bin).
            ('owm/Bin/Release/OwmAgent.exe', '.'),
-           ('owm/Bin/Release/RAMSPDToolkit.dll', '.')],
+           ('owm/Bin/Release/RAMSPDToolkit.dll', '.'),
+           # Искусственная нагрузка GPU (D3D11 compute-шадер, MSVC x64):
+           # GPUStress.exe + stress.fxo (fxc cs_5_1). Запускается кнопкой
+           # «Нагрузка» в карточке «Видеокарта», останавливается stop-файлом.
+           ('gpustress/Bin/GPUStress.exe', '.'),
+           ('gpustress/Bin/stress.fxo', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
