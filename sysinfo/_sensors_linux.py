@@ -328,7 +328,9 @@ def _gpu_name_linux():
         names = [l.strip() for l in out.splitlines() if l.strip()]
         if names:
             return " / ".join(names)
-    # AMD / Intel: все строки VGA/3D/display из lspci
+    # AMD / Intel: все строки VGA/3D/display из lspci.
+    # Две одинаковые карты дают одинаковую строку → не дедуплицируем,
+    # добавляем BDF (bus:dev.fn), чтобы карточки различались.
     out = _run_cmd(["lspci"])
     names = []
     for line in out.splitlines():
@@ -337,8 +339,8 @@ def _gpu_name_linux():
             parts = line.split(":", 2)
             if len(parts) == 3:
                 nm = parts[2].strip()
-                if nm and nm not in names:
-                    names.append(nm)
+                if nm:
+                    names.append(f"{parts[0].strip()}{parts[1].strip()}.0 {nm}")
     if names:
         return " / ".join(names)
     # /sys/class/drm: все GPU-устройства
@@ -664,11 +666,16 @@ def ram_temp_c():
 # ---------------------------------------------------------------------------
 
 def _dmidecode_memory():
-    """Вывод 'dmidecode -t memory' (root/дmi-группа) или ''."""
+    """Вывод 'dmidecode -t memory' (root/дmi-группа) или '' если DMI недоступен."""
     out = _run_cmd(["dmidecode", "-t", "memory"])
-    if out and "Permission denied" not in out:
-        return out
-    return ""
+    if not out:
+        return ""
+    if "Permission denied" in out:
+        return ""
+    # нет ни одного блока памяти → DMI не прочиталось, только служебные строки
+    if "Memory Device" not in out:
+        return ""
+    return out
 
 def _dram_edac_fallback():
     """Fallback без DMI (non-root): EDAC /sys/devices/system/edac/mc/mc*/dimm*.
