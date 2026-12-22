@@ -340,7 +340,9 @@ def _gpu_name_linux():
             if len(parts) == 3:
                 nm = parts[2].strip()
                 if nm:
-                    names.append(f"{parts[0].strip()}{parts[1].strip()}.0 {nm}")
+                    fn = parts[1].strip().split()[0] if parts[1].strip() else "00.0"
+                    bdf = f"{parts[0].strip()}:{fn}"
+                    names.append(f"{bdf} {nm}")
     if names:
         return " / ".join(names)
     # /sys/class/drm: все GPU-устройства
