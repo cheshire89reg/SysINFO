@@ -1,0 +1,7 @@
+# SystemINFO — зависимости рантайма (Linux/Ubuntu)
+# WMI не нужен: Windows-бэкенд (_sensors_win.py) не импортируется,
+# все метрики читаются из /sys, /proc, psutil, nvidia-smi.
+
+psutil==7.2.2
+Pillow==13.0.0
+pystray==0.19.5

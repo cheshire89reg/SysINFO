@@ -7,7 +7,10 @@
 """
 import json
 import os
-import winreg
+try:
+    import winreg
+except ImportError:
+    winreg = None
 
 DEFAULTS = {"theme": "dark", "accent": "blue", "compact": False,
             "order": None, "refresh_ms": 2000, "detailed_sensors": True,
@@ -25,7 +28,11 @@ VALID_THEMES = ("dark", "light", "oled", "neon", "tahoe", "tahoe-dark")
 VALID_ACCENTS = ("blue", "green", "purple", "orange")
 
 def settings_path():
-    base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    """%APPDATA%/SysINFO (Windows) или ~/.config/SysINFO (Linux/XDG)."""
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
     return os.path.join(base, "SysINFO", "settings.json")
 
 def _read():
@@ -43,7 +50,10 @@ def _write(d):
         json.dump(d, f, ensure_ascii=False)
 
 def windows_theme_light():
-    """Системная тема Windows: True — светлая (AppsUseLightTheme=1)."""
+    """Системная тема Windows: True — светлая (AppsUseLightTheme=1).
+    На Linux: всегда False (тёмная)."""
+    if winreg is None:
+        return False
     try:
         with winreg.OpenKey(
                 winreg.HKEY_CURRENT_USER,
