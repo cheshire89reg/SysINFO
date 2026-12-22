@@ -321,27 +321,93 @@ def _gpu_is_amd():
     return "vga" in out.lower() or "display" in out.lower()
 
 def _gpu_name_linux():
-    """Название GPU."""
+    """Название GPU(ов): все видеокарты, разделённые ' / ' (не только первую)."""
+    # NVIDIA: nvidia-smi даёт сразу все GPU по строкам
     if _gpu_is_nvidia():
         out = _run_cmd(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"])
-        if out.strip():
-            return out.strip().splitlines()[0].strip()
-    # AMD / Intel: lspci
+        names = [l.strip() for l in out.splitlines() if l.strip()]
+        if names:
+            return " / ".join(names)
+    # AMD / Intel: все строки VGA/3D/display из lspci
     out = _run_cmd(["lspci"])
+    names = []
     for line in out.splitlines():
         ll = line.lower()
         if "vga" in ll or "3d" in ll or "display" in ll:
             parts = line.split(":", 2)
             if len(parts) == 3:
-                return parts[2].strip()
-    # /sys/class/drm/card0/device/vendor
-    for c in range(4):
+                nm = parts[2].strip()
+                if nm and nm not in names:
+                    names.append(nm)
+    if names:
+        return " / ".join(names)
+    # /sys/class/drm: все GPU-устройства
+    names = []
+    for c in range(8):
         v = _read_str(f"/sys/class/drm/card{c}/device/vendor")
         d = _read_str(f"/sys/class/drm/card{c}/device/device")
         if v and d:
             vendors = {"0x10de": "NVIDIA", "0x1002": "AMD", "0x8086": "Intel"}
-            return f"{vendors.get(v, v)} GPU"
-    return "—"
+            nm = f"{vendors.get(v, v)} GPU"
+            if nm not in names:
+                names.append(nm)
+    return " / ".join(names) if names else "—"
+
+
+def _gpu_primary_idx():
+    """Индекс «основного» GPU (подключён вывод / есть датчики). 0 если неопределено."""
+    best, best_score = 0, -1
+    for c in range(8):
+        base = f"/sys/class/drm/card{c}/device"
+        if not os.path.isdir(base):
+            continue
+        score = 0
+        # hwmon с температурой — признак работающего GPU
+        hw = os.path.join(base, "hwmon")
+        if os.path.isdir(hw):
+            try:
+                if any(os.path.isdir(os.path.join(hw, e)) for e in os.listdir(hw)):
+                    score += 2
+            except Exception:
+                pass
+        # есть VRAM (у AMD)
+        if _read_int(os.path.join(base, "mem_info_vram_total")) is not None:
+            score += 1
+        # подключён хотя бы один коннектор
+        try:
+            for e in os.listdir(f"/sys/class/drm/card{c}"):
+                if e.startswith(f"card{c}-") and os.path.isdir(os.path.join(f"/sys/class/drm/card{c}", e)):
+                    if _read_str(os.path.join(f"/sys/class/drm/card{c}", e, "status")) == "connected":
+                        score += 3
+                        break
+        except Exception:
+            pass
+        if score > best_score:
+            best, best_score = c, score
+    return best
+
+
+def _gpu_hwmon_base(idx=None):
+    """hwmon-каталог главного GPU: temp1_input / power1_average / fan1_input."""
+    cands = []
+    if idx is None:
+        idx = _gpu_primary_idx()
+    cands.append(idx)
+    for c in range(8):
+        if c != idx:
+            cands.append(c)
+    for c in cands:
+        hw = f"/sys/class/drm/card{c}/device/hwmon"
+        if not os.path.isdir(hw):
+            continue
+        try:
+            for e in sorted(os.listdir(hw)):
+                p = os.path.join(hw, e)
+                if os.path.isdir(p) and os.path.exists(os.path.join(p, "temp1_input")):
+                    return p
+        except Exception:
+            continue
+    return None
 
 def _gpu_vram_linux():
     """(used, total) в байтах. (0, 0) если нет."""
@@ -364,8 +430,9 @@ def _gpu_vram_linux():
                             int(parts[1].strip()) * 1024 ** 2)
                 except Exception:
                     pass
-    # AMD: /sys/class/drm/card0/device/mem_info_vram_*
-    for c in range(8):
+    # AMD / sysfs: главная карта (сначала _gpu_primary_idx, затем по порядку)
+    order = [_gpu_primary_idx()] + [c for c in range(8) if c != _gpu_primary_idx()]
+    for c in order:
         base = f"/sys/class/drm/card{c}/device"
         u = _read_int(f"{base}/mem_info_vram_used")
         t = _read_int(f"{base}/mem_info_vram_total")
@@ -449,8 +516,9 @@ def gpu_status():
                         break
 
     elif _gpu_is_amd():
-        # AMD: /sys/class/drm/card0/device/
-        for c in range(8):
+        # AMD: главная карта (подключена/с датчиками), затем остальные
+        _prim = _gpu_primary_idx()
+        for c in [_prim] + [c for c in range(8) if c != _prim]:
             base = f"/sys/class/drm/card{c}/device"
             if not os.path.isdir(base):
                 continue
@@ -475,7 +543,9 @@ def gpu_status():
                     break
             break
 
-    return (temp, load, vu, vt, power, fan, cclk, mclk)
+    # Контракт кортежа (как Windows): vu/vt в МЕГАбайтах, а не в байтах
+    return (temp, load, int(vu) // 1024 ** 2, int(vt) // 1024 ** 2,
+            power, fan, cclk, mclk)
 
 # ---------------------------------------------------------------------------
 # Батарея
@@ -593,9 +663,52 @@ def ram_temp_c():
 # RAM SPD (dmidecode — нужны root)
 # ---------------------------------------------------------------------------
 
-def dram_speed_mts():
-    """Скорость RAM (МТ/с) из dmidecode. None если нет доступа."""
+def _dmidecode_memory():
+    """Вывод 'dmidecode -t memory' (root/дmi-группа) или ''."""
     out = _run_cmd(["dmidecode", "-t", "memory"])
+    if out and "Permission denied" not in out:
+        return out
+    return ""
+
+def _dram_edac_fallback():
+    """Fallback без DMI (non-root): EDAC /sys/devices/system/edac/mc/mc*/dimm*.
+
+    Даёт слот/тип/ёмкость; скорость DMI-недоступна — '—'.
+    """
+    result = []
+    base = "/sys/devices/system/edac/mc"
+    try:
+        mcs = sorted(
+            m for m in os.listdir(base)
+            if m.startswith("mc") and os.path.isdir(os.path.join(base, m)))
+    except Exception:
+        return []
+    n = 0
+    for mc in mcs:
+        mdir = os.path.join(base, mc)
+        try:
+            dims = sorted(
+                d for d in os.listdir(mdir)
+                if d.startswith("dimm") and os.path.isdir(os.path.join(mdir, d)))
+        except Exception:
+            continue
+        for d in dims:
+            dimm = os.path.join(mdir, d)
+            size_mb = _read_int(os.path.join(dimm, "size"))
+            if size_mb is None or size_mb <= 0:
+                continue
+            n += 1
+            raw_type = _read_str(os.path.join(dimm, "dimm_mem_type")) or "—"
+            # "Unbuffered-DDR4" → "DDR4"
+            t = raw_type.split("-", 1)[1] if "-" in raw_type else raw_type
+            result.append((
+                f"DIMM {n}", t, "—", f"{size_mb // 1024} GB", "—",
+            ))
+    return result
+
+def dram_speed_mts():
+    """Скорость RAM (МТ/с): dmidecode. None если нет доступа."""
+    out = _dmidecode_memory()
     if not out:
         return None
     speeds = re.findall(r"Speed:\s+(\d+)\s+MT/s", out)
@@ -607,10 +720,14 @@ def dram_speed_mts():
     return None
 
 def dram_details_by_slot():
-    """Детали DIMM-слотов из dmidecode: [(slot, type, speed, capacity, vendor)]. []"""
-    out = _run_cmd(["dmidecode", "-t", "memory"])
+    """Детали DIMM-слотов: [(slot, type, speed, capacity, vendor)].
+
+    Источник: dmidecode (полные данные); при недоступности DMI (non-root) —
+    EDAC: слот/тип/ёмкость, скорость '—'.
+    """
+    out = _dmidecode_memory()
     if not out:
-        return []
+        return _dram_edac_fallback()
     result = []
     # dmidecode output: "Memory Device" blocks
     for block in re.split(r"^\s*\*", out, flags=re.M):
@@ -990,8 +1107,9 @@ def get_info():
         st = gpu_status()
         info["gpu_temp"] = st[0] or 0
         info["gpu_load"] = st[1]
-        info["gpu_vram_used"] = int(st[2])
-        info["gpu_vram_total"] = int(st[3])
+        # st[2]/st[3] — МБ (контракт кортежа); в info — байты (как Windows)
+        info["gpu_vram_used"] = int(st[2]) * 1024 ** 2
+        info["gpu_vram_total"] = int(st[3]) * 1024 ** 2
     except Exception:
         pass
 
