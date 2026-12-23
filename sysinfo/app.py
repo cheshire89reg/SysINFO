@@ -28,7 +28,7 @@ from sysinfo import agent
 from sysinfo import stress
 from sysinfo.sensors import (gb, fmt_temp, fmt_freq, fmt_pct, fmt_uptime,
                              fmt_rate, get_info, fast_info, tray_temp, gpu_status,
-                             gpu_temp_fallback, net_speed, disk_speed,
+                             gpu_temp_fallback, gpu_list, net_speed, disk_speed,
                              disk_busy,
                              report_text,
                               top_processes, fan_list,
@@ -588,6 +588,32 @@ class App(BackgroundLoops):
         self.hist_ram = collections.deque(maxlen=1800)
         self.hist_gpu = collections.deque(maxlen=1800)
         self._gpu_name = str(self.info.get("gpu_name", "")).lower()
+        # Выбор видеокарты для мониторинга (только если GPU > 1):
+        # self._gpu_list = [(idx, name), ...] из sensors.gpu_list();
+        # self._gpu_sel = выбранный idx (int) или None (главная/авто).
+        try:
+            self._gpu_list = gpu_list()
+        except Exception:
+            self._gpu_list = []
+        saved = None
+        try:
+            saved = storage.load_gpu_sel()
+        except Exception:
+            pass
+        if len(self._gpu_list) > 1:
+            if saved is not None and any(ix == saved for ix, _ in self._gpu_list):
+                self._gpu_sel = saved
+            else:
+                # по умолчанию — «главная» (первый в списке = primary/idx 0),
+                # чтобы карта не «перескакивала» относительно предыдущего вида
+                self._gpu_sel = self._gpu_list[0][0]
+        else:
+            self._gpu_sel = None
+        # имя активной карты для строки «Модель» (и мапа idx→имя)
+        self._gpu_names = {ix: nm for ix, nm in self._gpu_list}
+        self._gpu_active_name = (
+            self._gpu_names.get(self._gpu_sel) if self._gpu_sel is not None
+            else self.info.get("gpu_name", "—"))
         # новые медленные данные (фон): кэш + флаги занятости воркеров
         self._core_t = []          # (номер ядра, °C)
         self._top_procs = []       # (имя, cpu %, rss)
@@ -877,7 +903,8 @@ class App(BackgroundLoops):
                 ("Ядра (температура)", "—", None, True),
             ], True, True, True),
             ("Видеокарта", icon_gpu, [
-                ("Модель", i.get("gpu_name", "—")),
+                ("Модель", self._gpu_active_name if len(self._gpu_list) > 1
+                 else i.get("gpu_name", "—")),
                 ("Видеопамять", i.get("gpu_ram", "—")),
                 ("Температура", fmt_temp(gtemp), th.temp_color(gtemp)),
                 ("Нагрузка", fmt_pct(gload)),
@@ -1280,7 +1307,8 @@ class App(BackgroundLoops):
                          name=f"stress-{kind}").start()
 
     def _card_stress_click(self, e):
-        """Клик (не drag) по строке «Стресс» — старт/стоп нагрузки.
+        """Клик (не drag) по строке «Стресс» — старт/стоп нагрузки;
+        клик по «Модель» в «Видеокарте» — выбор GPU (если >1).
 
         Срабатывает после drag-end: при перетаскивании карточка уже
         пересобрана (layout_cards), геометрия строк новая — клик мимо.
@@ -1290,6 +1318,12 @@ class App(BackgroundLoops):
         try:
             cv = e.widget
             c = cv._card
+            # «Модель» в «Видеокарте»: переключение GPU (только если >1)
+            if c.title == "Видеокарта" and len(self._gpu_list) > 1:
+                x0, y0, x1, y1 = c.row_geom.get("Модель", (0, 0, 0, 0))
+                if x0 <= e.x <= x1 and y0 <= e.y <= y1:
+                    self._gpu_cycle()
+                    return
             if c.title not in ("Процессор", "Видеокарта"):
                 return
             x0, y0, x1, y1 = c.row_geom.get("Стресс", (0, 0, 0, 0))
@@ -1298,6 +1332,31 @@ class App(BackgroundLoops):
             self._stress_toggle("cpu" if c.title == "Процессор" else "gpu")
         except Exception:
             pass
+
+    def _gpu_cycle(self):
+        """Клик по «Модель» — следующая видеокарта; сброс живых данных."""
+        if len(self._gpu_list) < 2:
+            return
+        cur = self._gpu_sel
+        order = [ix for ix, _ in self._gpu_list]
+        try:
+            pos = order.index(cur) + 1
+        except ValueError:
+            pos = 0
+        nxt = order[pos % len(order)]
+        self._gpu_sel = nxt
+        try:
+            storage.save_gpu_sel(nxt)
+        except Exception:
+            pass
+        self._gpu_active_name = self._gpu_names.get(nxt, "—")
+        if self.card_gpu is not None:
+            self.card_gpu.set_row("Модель", self._gpu_active_name, flash=True)
+            # сброс кэша/спарклайна, чтобы не показывать данные другой карты
+            self._gpu_last = None
+            self._gpu_prev_load = None
+            self.hist_gpu.clear()
+            self.card_gpu.set_spark([])
 
     # ── живое обновление (тик) ──
     def _drain_cmds(self):
@@ -1387,18 +1446,23 @@ class App(BackgroundLoops):
         # (для не-NVIDIA — best-effort температура через WMI)
         if self.card_gpu and not self._gpu_busy:
             self._gpu_busy = True
+            sel_at_start = self._gpu_sel
             def _work():
                 st = None
                 try:
-                    st = gpu_status()
+                    st = gpu_status(idx=sel_at_start)
                     if st is None:
-                        fb = gpu_temp_fallback(self._gpu_name)
+                        fb = gpu_temp_fallback(self._gpu_name, idx=sel_at_start)
                         if fb:
                             st = (fb, None, 0, 0, 0, 0)
                 except Exception:
                     st = None
                 def _apply(s):
                     self._gpu_busy = False
+                    # выбор карты мог измениться во время запроса —
+                    # результат от другой карты применять нельзя
+                    if sel_at_start is not None and self._gpu_sel is not sel_at_start:
+                        return
                     if s is not None:
                         self._gpu_last = s
                     if self.card_gpu is None or s is None:

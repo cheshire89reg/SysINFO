@@ -848,25 +848,54 @@ def gpu_vram(wmi_bytes, name):
             pass
     return _dxgi_vram(n)
 
-def gpu_status():
+def gpu_list():
+    """[(idx, name), ...] для выбора GPU.
+
+    NVIDIA: строки nvidia-smi (idx = порядковый номер, как для --id).
+    Не-NVIDIA: один элемент (главная карта по WMI) — селектор скрыт.
+    """
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=5,
+            creationflags=NO_WINDOW).stdout
+        names = [l.strip() for l in out.splitlines() if l.strip()]
+        if names:
+            return [(i, n[:40]) for i, n in enumerate(names)]
+    except Exception:
+        pass
+    # не-NVIDIA: одна "главная" (селектор не показываем)
+    try:
+        c = wmi.WMI(namespace=r"root\cimv2")
+        vcs = list(c.Win32_VideoController())
+        if vcs:
+            n = (vcs[0].Name or "GPU").strip()
+            return [(0, n[:40])]
+    except Exception:
+        pass
+    return []
+
+def gpu_status(idx=None):
     """nvidia-smi: (temp °C, util %, VRAM занято МБ, VRAM всего МБ,
     мощность Вт, вентилятор %, такт ядра МГц, такт памяти МГц) или None.
 
     power/fan/clocks = 0, если карта их не отдаёт ([N/A]).
+    idx — порядковый номер NVIDIA GPU (nvidia-smi --id N).
     """
     try:
+        pre = ["nvidia-smi"] + (["--id", str(idx)] if idx is not None else [])
         out = subprocess.run(
-            ["nvidia-smi", "--query-gpu=temperature.gpu,utilization.gpu,"
-                           "memory.used,memory.total,power.draw,fan.speed,clocks.current.graphics,clocks.current.memory",
-             "--format=csv,noheader,nounits"],
+            pre + ["--query-gpu=temperature.gpu,utilization.gpu,"
+                  "memory.used,memory.total,power.draw,fan.speed,clocks.current.graphics,clocks.current.memory",
+                  "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=5,
             creationflags=NO_WINDOW).stdout
         first = out.splitlines()[0] if out.strip() else ""
         cells = [c.strip() for c in first.split(",")]
-        def _num(idx, cast=float):
-            if idx >= len(cells):
+        def _num(idx2, cast=float):
+            if idx2 >= len(cells):
                 return 0
-            m = re.findall(r"\d+(?:\.\d+)?", cells[idx])
+            m = re.findall(r"\d+(?:\.\d+)?", cells[idx2])
             return cast(m[0]) if m else 0
         temp = int(_num(0))
         util = int(_num(1))

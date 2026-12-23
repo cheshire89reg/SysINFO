@@ -297,6 +297,55 @@ def cpu_core_temps():
 # GPU
 # ---------------------------------------------------------------------------
 
+def gpu_list():
+    """[(idx, name), ...] по /sys/class/drm/card0..7 — для выбора GPU.
+
+    idx — индекс drm-карты (0..7). name — lspci (с BDF) или вендор.
+    Только реальные GPU (есть device/hwmon или VRAM-файлы).
+    """
+    # lspci: имя по BDF (bus:dev.fn), чтобы карты различались как в _gpu_name_linux
+    pci_names = {}
+    for line in _run_cmd(["lspci"]).splitlines():
+        ll = line.lower()
+        if not (("vga" in ll) or ("3d" in ll) or ("display" in ll)):
+            continue
+        parts = line.split(":", 2)
+        if len(parts) == 3:
+            nm = parts[2].strip()
+            if nm:
+                fn = parts[1].strip().split()[0] if parts[1].strip() else "00.0"
+                bdf = f"{parts[0].strip()}:{fn}".lower()
+                pci_names[bdf] = nm
+    res = []
+    for c in range(8):
+        base = f"/sys/class/drm/card{c}/device"
+        if not os.path.isdir(base):
+            continue
+        hw = os.path.isdir(os.path.join(base, "hwmon"))
+        vram = _read_int(os.path.join(base, "mem_info_vram_total")) is not None
+        if not (hw or vram):
+            continue
+        # BDF из ссылки на PCI-устройство
+        name = None
+        try:
+            real = os.readlink(base)
+            m = re.search(r"([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f])", real)
+            if m:
+                name = pci_names.get(m.group(1).lower())
+        except Exception:
+            pass
+        if not name:
+            v = _read_str(os.path.join(base, "vendor"))
+            vendors = {"0x10de": "NVIDIA", "0x1002": "AMD", "0x8086": "Intel"}
+            name = vendors.get(v, "GPU")
+        res.append((c, f" ".join(str(name).split())[:40]))
+    # «главная» (подключена/с датчиками) — первой: она и так показывалась
+    # до выбора, чтобы по умолчанию карта не «перескочила»
+    prim = _gpu_primary_idx()
+    if len(res) > 1 and any(ix == prim for ix, _ in res):
+        res.sort(key=lambda t: (t[0] != prim, t[0]))
+    return res
+
 def _nvidia_smi(*args):
     """nvidia-smi -q + args, вернуть dict {field: value} или {}."""
     out = _run_cmd(["nvidia-smi", "-q"] + list(args))
@@ -413,10 +462,11 @@ def _gpu_hwmon_base(idx=None):
             continue
     return None
 
-def _gpu_vram_linux():
-    """(used, total) в байтах. (0, 0) если нет."""
+def _gpu_vram_linux(idx=None):
+    """(used, total) в байтах. (0, 0) если нет. idx — конкретная карта."""
     if _gpu_is_nvidia():
-        d = _nvidia_smi()
+        args = ["--id", str(idx)] if idx is not None else []
+        d = _nvidia_smi(*args)
         u = d.get("FB Memory Usage", d.get("FB Used", "0 [MiB]"))
         t = d.get("FB Memory Usage", "0 [MiB]")
         mu = re.search(r"(\d+)\s*\[MiB\]", u)
@@ -424,8 +474,9 @@ def _gpu_vram_linux():
         if mu and mt:
             return int(mu.group(1)) * 1024 ** 2, int(mt.group(1)) * 1024 ** 2
         # nvidia-smi -q может иметь отдельные поля
-        out = _run_cmd(["nvidia-smi", "--query-gpu=memory.used,memory.total",
-                        "--format=csv,noheader,nounits"])
+        cmd = ["nvidia-smi", "--query-gpu=memory.used,memory.total",
+               "--format=csv,noheader,nounits"]
+        out = _run_cmd(cmd + (["--id", str(idx)] if idx is not None else []))
         if out.strip():
             parts = out.strip().split(",")
             if len(parts) == 2:
@@ -434,8 +485,11 @@ def _gpu_vram_linux():
                             int(parts[1].strip()) * 1024 ** 2)
                 except Exception:
                     pass
-    # AMD / sysfs: главная карта (сначала _gpu_primary_idx, затем по порядку)
-    order = [_gpu_primary_idx()] + [c for c in range(8) if c != _gpu_primary_idx()]
+    # AMD / sysfs: конкретная или главная карта
+    if idx is not None:
+        order = [idx]
+    else:
+        order = [_gpu_primary_idx()] + [c for c in range(8) if c != _gpu_primary_idx()]
     for c in order:
         base = f"/sys/class/drm/card{c}/device"
         u = _read_int(f"{base}/mem_info_vram_used")
@@ -444,9 +498,27 @@ def _gpu_vram_linux():
             return u, t
     return 0, 0
 
-def gpu_temp_fallback(gpu_name=None):
-    """Температура GPU (°C): nvidia-smi или /sys/class/drm. None если нет."""
+def gpu_temp_fallback(gpu_name=None, idx=None):
+    """Температура GPU (°C): nvidia-smi или /sys/class/drm. None если нет.
+
+    idx — конкретная drm-карта (для выбора GPU).
+    """
     if _gpu_is_nvidia():
+        if idx is not None:
+            out = _run_cmd(["nvidia-smi", "--id", str(idx),
+                            "--query-gpu=temperature.gpu",
+                            "--format=csv,noheader,nounits"])
+            if out.strip():
+                try:
+                    return float(out.strip().splitlines()[0])
+                except Exception:
+                    pass
+            d = _nvidia_smi("--id", str(idx))
+            t = d.get("GPU Current Temp", d.get("Temperature", ""))
+            mt = re.search(r"(\d+)", t)
+            if mt:
+                return float(mt.group(1))
+            return None
         out = _run_cmd(["nvidia-smi", "--query-gpu=temperature.gpu",
                         "--format=csv,noheader,nounits"])
         if out.strip():
@@ -459,8 +531,10 @@ def gpu_temp_fallback(gpu_name=None):
         mt = re.search(r"(\d+)", t)
         if mt:
             return float(mt.group(1))
-    # AMD / generic: /sys/class/drm/card0/device/hwmon
-    for c in range(8):
+    # AMD / generic: hwmon конкретной карты, иначе по порядку
+    order = ([idx] if idx is not None
+             else [_gpu_primary_idx()] + [c for c in range(8) if c != _gpu_primary_idx()])
+    for c in order:
         hwbase = f"/sys/class/drm/card{c}/device/hwmon"
         if not os.path.isdir(hwbase):
             continue
@@ -476,22 +550,26 @@ def gpu_vram(wmi_bytes, name):
     used, total = _gpu_vram_linux()
     return total or wmi_bytes or 0
 
-def gpu_status():
-    """(temp_c, load_pct, vram_used, vram_total, power_w, fan_pct, cclk_mhz, mclk_mhz)."""
-    temp = gpu_temp_fallback()
+def gpu_status(idx=None):
+    """(temp_c, load_pct, vram_used, vram_total, power_w, fan_pct, cclk_mhz, mclk_mhz).
+
+    idx — конкретная drm-карта (0..7) или None (авто: primary).
+    """
+    temp = gpu_temp_fallback(idx=idx)
     load = None
     power = 0.0
     fan = 0.0
     cclk = 0
     mclk = 0
-    vu, vt = _gpu_vram_linux()
+    vu, vt = _gpu_vram_linux(idx)
 
     if _gpu_is_nvidia():
-        # nvidia-smi query (кэш 2с)
-        out = _run_cmd(["nvidia-smi", "--query-gpu=utilization.gpu,temperature.gpu,"
-                        "power.draw,fan.speed,clocks.current.graphics,clocks.current.memory,"
-                        "memory.used,memory.total",
-                        "--format=csv,noheader,nounits"])
+        # nvidia-smi query (кэш 2с); --id — конкретная карта (порядок = nvidia-smi)
+        smi_pre = ["nvidia-smi"] + (["--id", str(idx)] if idx is not None else [])
+        out = _run_cmd(smi_pre + ["--query-gpu=utilization.gpu,temperature.gpu,"
+                                  "power.draw,fan.speed,clocks.current.graphics,clocks.current.memory,"
+                                  "memory.used,memory.total",
+                                  "--format=csv,noheader,nounits"])
         if out.strip():
             parts = [p.strip() for p in out.splitlines()[0].split(",")]
             def _f(i, d=0.0):
@@ -520,9 +598,10 @@ def gpu_status():
                         break
 
     elif _gpu_is_amd():
-        # AMD: главная карта (подключена/с датчиками), затем остальные
-        _prim = _gpu_primary_idx()
-        for c in [_prim] + [c for c in range(8) if c != _prim]:
+        # AMD: конкретная карта (idx) или primary→остальные
+        _cand = ([idx] if idx is not None
+                 else [_gpu_primary_idx()] + [c for c in range(8) if c != _gpu_primary_idx()])
+        for c in _cand:
             base = f"/sys/class/drm/card{c}/device"
             if not os.path.isdir(base):
                 continue
@@ -539,12 +618,14 @@ def gpu_status():
             if cc is not None:
                 cclk = cc / 1000.0
             # Fan
-            for entry in os.listdir(os.path.join(base, "hwmon")) if os.path.isdir(os.path.join(base, "hwmon")) else []:
-                fpath = os.path.join(base, "hwmon", entry, "fan1_input")
-                fv = _read_int(fpath)
-                if fv is not None:
-                    fan = fv
-                    break
+            hwdir = os.path.join(base, "hwmon")
+            if os.path.isdir(hwdir):
+                for entry in os.listdir(hwdir):
+                    fpath = os.path.join(hwdir, entry, "fan1_input")
+                    fv = _read_int(fpath)
+                    if fv is not None:
+                        fan = fv
+                        break
             break
 
     # Контракт кортежа (как Windows): vu/vt в МЕГАбайтах, а не в байтах

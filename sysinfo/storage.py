@@ -230,3 +230,16 @@ def save_refresh_ms(ms):
         save_settings(refresh_ms=int(ms))
     except Exception:
         pass
+
+def load_gpu_sel():
+    """Индекс выбранной видеокарты (int из sensors.gpu_list()) или None (главная)."""
+    v = _read().get("gpu_sel")
+    if v is None:
+        return None
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+def save_gpu_sel(v):
+    save_settings(gpu_sel=None if v is None else int(v))

@@ -15,7 +15,7 @@ if _os.name == "nt":
         batt_time_str, board_voltages, board_temps,
         dram_speed_mts, dram_details_by_slot, fan_list, fan_pwm,
         cpu_core_temps, cpu_temp_c, cpu_power_w, ram_temp_c,
-        gpu_vram, gpu_temp_fallback, gpu_status, net_speed,
+        gpu_vram, gpu_temp_fallback, gpu_status, gpu_list, net_speed,
         disk_speed, disk_busy, top_processes, battery_info,
         tray_temp, get_info, fast_info, report_text,
     )
@@ -26,7 +26,7 @@ else:
         batt_time_str, board_voltages, board_temps,
         dram_speed_mts, dram_details_by_slot, fan_list, fan_pwm,
         cpu_core_temps, cpu_temp_c, cpu_power_w, ram_temp_c,
-        gpu_vram, gpu_temp_fallback, gpu_status, net_speed,
+        gpu_vram, gpu_temp_fallback, gpu_status, gpu_list, net_speed,
         disk_speed, disk_busy, top_processes, battery_info,
         tray_temp, get_info, fast_info, report_text,
     )
