@@ -575,19 +575,6 @@ class App(BackgroundLoops):
         # его для стартовых строк «Мощность/Вентилятор/Занято памяти/Температура»
         self._gpu_last = None
         self._gpu_busy = False
-
-        # порядок карточек (из settings.json, слитый с дефолтным)
-        self.card_order = storage.load_order([r[0] for r in self._rows_data()])
-
-        # живые данные + история (спарклайны: до ~60 мин при 2 с)
-        self._live = None
-        self._prev_live = None          # значения предыдущего тика (стрелки тренда)
-        self._gpu_prev_load = None      # нагрузка GPU предыдущего чтения
-        self._chips = {"cpu": None, "ram": None, "gpu": None}
-        self.hist_cpu = collections.deque(maxlen=1800)
-        self.hist_ram = collections.deque(maxlen=1800)
-        self.hist_gpu = collections.deque(maxlen=1800)
-        self._gpu_name = str(self.info.get("gpu_name", "")).lower()
         # Выбор видеокарты для мониторинга (только если GPU > 1):
         # self._gpu_list = [(idx, name), ...] из sensors.gpu_list();
         # self._gpu_sel = выбранный idx (int) или None (главная/авто).
@@ -614,6 +601,18 @@ class App(BackgroundLoops):
         self._gpu_active_name = (
             self._gpu_names.get(self._gpu_sel) if self._gpu_sel is not None
             else self.info.get("gpu_name", "—"))
+        # порядок карточек (из settings.json, слитый с дефолтным)
+        self.card_order = storage.load_order([r[0] for r in self._rows_data()])
+
+        # живые данные + история (спарклайны: до ~60 мин при 2 с)
+        self._live = None
+        self._prev_live = None          # значения предыдущего тика (стрелки тренда)
+        self._gpu_prev_load = None      # нагрузка GPU предыдущего чтения
+        self._chips = {"cpu": None, "ram": None, "gpu": None}
+        self.hist_cpu = collections.deque(maxlen=1800)
+        self.hist_ram = collections.deque(maxlen=1800)
+        self.hist_gpu = collections.deque(maxlen=1800)
+        self._gpu_name = str(self.info.get("gpu_name", "")).lower()
         # новые медленные данные (фон): кэш + флаги занятости воркеров
         self._core_t = []          # (номер ядра, °C)
         self._top_procs = []       # (имя, cpu %, rss)
