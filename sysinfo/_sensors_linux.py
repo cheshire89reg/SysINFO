@@ -325,20 +325,31 @@ def gpu_list():
         vram = _read_int(os.path.join(base, "mem_info_vram_total")) is not None
         if not (hw or vram):
             continue
-        # BDF из ссылки на PCI-устройство
+        # BDF из ссылки на PCI-устройство: lspci выводит «bus:dev.fn»,
+        # а readlink — «domain:bus:dev.fn» (домен обычно 0000) — сводим к одному виду
         name = None
+        bdf = None
         try:
             real = os.readlink(base)
-            m = re.search(r"([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f])", real)
+            m = re.search(r"((?:[0-9a-f]{4}:)?[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f])", real)
             if m:
-                name = pci_names.get(m.group(1).lower())
+                bdf = m.group(1).lower()
+                # sysfs «0000:04:00.0» -> lspci «04:00.0»
+                short = bdf.split(":")[-2] + ":" + bdf.split(":")[-1]
+                name = pci_names.get(bdf) or pci_names.get(short)
         except Exception:
             pass
         if not name:
             v = _read_str(os.path.join(base, "vendor"))
             vendors = {"0x10de": "NVIDIA", "0x1002": "AMD", "0x8086": "Intel"}
             name = vendors.get(v, "GPU")
-        res.append((c, f" ".join(str(name).split())[:40]))
+        name = f" ".join(str(name).split())
+        # BDF-префикс: две одинаковые карты (Vega 10, Vega 10) различимы,
+        # как в _gpu_name_linux
+        if bdf:
+            short = bdf.split(":")[-2] + ":" + bdf.split(":")[-1]
+            name = f"{short} {name}"
+        res.append((c, name[:40]))
     # «главная» (подключена/с датчиками) — первой: она и так показывалась
     # до выбора, чтобы по умолчанию карта не «перескочила»
     prim = _gpu_primary_idx()
